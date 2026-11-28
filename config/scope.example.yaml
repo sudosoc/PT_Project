@@ -1,0 +1,24 @@
+# ReconKit scope file - copy to config/scope.yaml (or run:  python recon.py init)
+#
+# This file decides what the tool may touch. Only list systems you own or have
+# written permission to test. Everything else is refused before any packet is sent.
+
+# Networks used for host discovery (CIDR). Any address inside is allowed unless excluded.
+authorized_networks:
+  - 192.168.1.0/24
+
+# Hosts to scan in depth. Each entry can use any of:
+#   address: an IP, CIDR or hostname
+#   mac:     the MAC address. Use it on DHCP networks: the tool finds the current IP by MAC
+authorized_targets:
+  - name: lab-server
+    address: 192.168.1.50
+    mac: "aa:bb:cc:dd:ee:ff"      # optional
+
+# Never probed, even if inside an authorized network (gateway, DHCP server, your own PC ...)
+excluded:
+  - 192.168.1.1
+
+# Optional: shown in every run and report
+engagement:
+  name: "Course lab / ticket number / client name"

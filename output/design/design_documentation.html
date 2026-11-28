@@ -1,0 +1,1606 @@
+<!doctype html><html><head><meta charset='utf-8'><title>Network Reconnaissance and Attack Surface Assessment - Design Documentation</title><style>
+body{font-family:Segoe UI,Arial,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;
+color:#1b1f24;line-height:1.55}
+h1{border-bottom:3px solid #0b5cad;padding-bottom:.3rem;color:#0b5cad;page-break-before:always}
+h1:first-of-type{page-break-before:avoid}
+h2{color:#0b5cad;margin-top:1.8rem}
+table{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.88rem}
+th,td{border:1px solid #c8d1dc;padding:.4rem .6rem;text-align:left;vertical-align:top}
+th{background:#0b5cad;color:#fff}tr:nth-child(even) td{background:#f3f6fa}
+pre{background:#10151c;color:#e6edf3;padding:.8rem;border-radius:6px;overflow-x:auto;font-size:.82rem}
+code{font-family:Consolas,monospace}
+.cover{text-align:center;margin:30vh 0 20vh}.cover h1{border:0;font-size:2rem;page-break-before:avoid}
+</style></head><body><h1>Network Reconnaissance and Attack Surface Assessment - Design Documentation</h1>
+<p><em>Authorized laboratory only: Kali Linux and Metasploitable 2.</em></p>
+<hr />
+<h1>1. Laboratory Topology and Target Inventory</h1>
+<h2>1.1 Purpose</h2>
+<p>This document describes the laboratory used for the reconnaissance project and lists every asset that belongs to it. All testing is performed <strong>only</strong> inside this network.</p>
+<h2>1.2 Laboratory Topology</h2>
+<pre><code>                      Internet
+                         |
+              +----------+-----------+
+              | VMware NAT gateway   |
+              | 192.168.223.2        |
+              +----------+-----------+
+                         |
+        VMnet8 (NAT) - 192.168.223.0/24 - DHCP enabled
+        |                |                      |
+ +------+-------+  +-----+---------------+  +---+---------------------+
+ | Windows Host |  | Kali Linux          |  | Metasploitable 2        |
+ | VMnet8 adapt.|  | Scanner             |  | Target                  |
+ | 192.168.223.1|  | 192.168.223.129     |  | 192.168.223.132         |
+ | (excluded)   |  | (source of scans)   |  | (authorized target)     |
+ +--------------+  +---------------------+  +-------------------------+
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Element</th>
+<th>Value</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hypervisor</td>
+<td>VMware</td>
+<td>Confirmed by team</td>
+</tr>
+<tr>
+<td>Virtual network</td>
+<td>VMnet8, <strong>NAT</strong></td>
+<td>Confirmed by team</td>
+</tr>
+<tr>
+<td>Subnet</td>
+<td>192.168.223.0/24 (mask 255.255.255.0)</td>
+<td><code>ifconfig</code> on both VMs</td>
+</tr>
+<tr>
+<td>Gateway and DNS</td>
+<td>192.168.223.2</td>
+<td><code>ip route</code> and <code>resolv.conf</code> on Kali</td>
+</tr>
+<tr>
+<td>Address assignment</td>
+<td><strong>DHCP</strong>, lease time 1800 s (30 min), server 192.168.223.254</td>
+<td><code>nmcli</code> on Kali</td>
+</tr>
+<tr>
+<td>Internet access</td>
+<td>Available through NAT (accepted by the team, see section 5)</td>
+<td>Confirmed by team</td>
+</tr>
+<tr>
+<td>Number of VMs</td>
+<td>2</td>
+<td>Confirmed by team</td>
+</tr>
+</tbody>
+</table>
+<h2>1.3 Target Inventory</h2>
+<p>Addresses below were observed on the day of writing. Because DHCP is used, <strong>the MAC address is the stable identifier</strong>; the tool re-resolves the current IP from the MAC.</p>
+<table>
+<thead>
+<tr>
+<th>Asset ID</th>
+<th>Hostname</th>
+<th>Role</th>
+<th>OS</th>
+<th>IP Address (observed)</th>
+<th>MAC Address</th>
+<th>In Scope</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A-01</td>
+<td>kali</td>
+<td>Scanner (tester machine)</td>
+<td>Kali Linux</td>
+<td>192.168.223.129</td>
+<td>00:0c:29:ca:7a:de</td>
+<td>No (source only)</td>
+</tr>
+<tr>
+<td>A-02</td>
+<td>metasploitable</td>
+<td>Target</td>
+<td>Ubuntu 8.04 (Metasploitable 2)</td>
+<td>192.168.223.132</td>
+<td>00:0c:29:fa:dd:2a</td>
+<td><strong>Yes</strong></td>
+</tr>
+<tr>
+<td>A-03</td>
+<td>host-pc</td>
+<td>VMware VMnet8 adapter on the Windows host</td>
+<td>Windows 11</td>
+<td>192.168.223.1</td>
+<td>TBD</td>
+<td>No (excluded)</td>
+</tr>
+<tr>
+<td>A-04</td>
+<td>vmware-gateway</td>
+<td>VMware NAT gateway/DNS</td>
+<td>VMware virtual device</td>
+<td>192.168.223.2</td>
+<td>TBD</td>
+<td>No (excluded)</td>
+</tr>
+<tr>
+<td>A-05</td>
+<td>vmware-dhcp</td>
+<td>VMware DHCP service</td>
+<td>VMware virtual device</td>
+<td>192.168.223.254</td>
+<td>TBD</td>
+<td>No (excluded)</td>
+</tr>
+</tbody>
+</table>
+<h2>1.4 Virtual Machine Specification</h2>
+<table>
+<thead>
+<tr>
+<th>Property</th>
+<th>Kali Linux</th>
+<th>Metasploitable 2</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>RAM</td>
+<td>TBD</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>CPU</td>
+<td>TBD</td>
+<td>TBD</td>
+</tr>
+<tr>
+<td>Network adapters</td>
+<td>1 x NAT (VMnet8)</td>
+<td>1 x NAT (VMnet8)</td>
+</tr>
+<tr>
+<td>Credentials</td>
+<td>Not recorded in this document</td>
+<td>Not recorded in this document</td>
+</tr>
+<tr>
+<td>Snapshot before first scan</td>
+<td>Recommended</td>
+<td>Recommended</td>
+</tr>
+</tbody>
+</table>
+<h2>1.5 Build Checklist</h2>
+<ol>
+<li>Both VMs attached to VMnet8 (NAT) and using DHCP.</li>
+<li>Record the current IP and MAC of each VM in the inventory (<code>ip a</code> / <code>ifconfig</code>).</li>
+<li>Verify connectivity from Kali: <code>ping 192.168.223.132</code>.</li>
+<li>Take a snapshot of both VMs before the first scan so the target can be restored.</li>
+</ol>
+<hr />
+<h1>2. IP Addressing Plan and Reconnaissance Scope</h1>
+<h2>2.1 IP Addressing Plan</h2>
+<table>
+<thead>
+<tr>
+<th>Address</th>
+<th>Assigned To</th>
+<th>Type</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>192.168.223.0</td>
+<td>Network address</td>
+<td>Reserved</td>
+<td>Not used</td>
+</tr>
+<tr>
+<td>192.168.223.1</td>
+<td>Windows host (VMnet8 adapter)</td>
+<td>Fixed by VMware</td>
+<td><strong>Excluded from all scans</strong></td>
+</tr>
+<tr>
+<td>192.168.223.2</td>
+<td>VMware NAT gateway and DNS</td>
+<td>Fixed by VMware</td>
+<td><strong>Excluded from all scans</strong></td>
+</tr>
+<tr>
+<td>192.168.223.129</td>
+<td>Kali Linux</td>
+<td>DHCP (observed)</td>
+<td>Scanner, detected automatically at run time</td>
+</tr>
+<tr>
+<td>192.168.223.132</td>
+<td>Metasploitable 2</td>
+<td>DHCP (observed)</td>
+<td>Authorized target, tracked by MAC</td>
+</tr>
+<tr>
+<td>192.168.223.254</td>
+<td>VMware DHCP service</td>
+<td>Fixed by VMware</td>
+<td><strong>Excluded from all scans</strong> (confirmed with <code>nmcli</code>)</td>
+</tr>
+<tr>
+<td>192.168.223.255</td>
+<td>Broadcast</td>
+<td>Reserved</td>
+<td>Not used</td>
+</tr>
+</tbody>
+</table>
+<h3>DHCP handling</h3>
+<p>Addresses are assigned by DHCP (lease time 30 minutes) and can change after a reboot or lease expiry. The design therefore <strong>does not depend on a fixed IP</strong>:
+1. Targets are identified by <strong>MAC address</strong>.
+2. Before every run, the tool performs an ARP discovery of the subnet and resolves the current IP of each authorized MAC.
+3. The tool detects its own (Kali) IP and MAC automatically and never scans itself.
+4. If a target MAC is not found, the run stops with a clear message instead of scanning another address.
+5. The IP seen at scan time is written into every report.</p>
+<h2>2.2 Reconnaissance Scope</h2>
+<h3>In scope</h3>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Network for host discovery</td>
+<td>192.168.223.0/24</td>
+</tr>
+<tr>
+<td>Authorized target for deep scanning</td>
+<td>Metasploitable 2, MAC 00:0c:29:fa:dd:2a (observed IP 192.168.223.132)</td>
+</tr>
+<tr>
+<td>Techniques</td>
+<td>Host discovery, TCP and UDP port scanning, service and version detection, OS detection, banner grabbing, DNS queries, CVE lookup</td>
+</tr>
+</tbody>
+</table>
+<h3>Out of scope</h3>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>192.168.223.1 (Windows host)</td>
+<td>The team's real machine</td>
+</tr>
+<tr>
+<td>192.168.223.2 (NAT gateway/DNS)</td>
+<td>VMware infrastructure</td>
+</tr>
+<tr>
+<td>192.168.223.254 (VMware DHCP server)</td>
+<td>VMware infrastructure</td>
+</tr>
+<tr>
+<td>Kali Linux itself</td>
+<td>Source of the scans</td>
+</tr>
+<tr>
+<td>Any address outside 192.168.223.0/24</td>
+<td>Not authorized</td>
+</tr>
+<tr>
+<td>Exploitation, brute forcing, password attacks, denial of service</td>
+<td>Project covers reconnaissance only</td>
+</tr>
+</tbody>
+</table>
+<h3>Unknown host rule</h3>
+<p>A live host in the subnet whose MAC is not in the inventory is recorded as <em>"unknown device"</em>, <strong>not scanned further</strong>, and reported to the team.</p>
+<h2>2.3 Scan Parameters (proposed defaults, adjustable)</h2>
+<p>These are defaults proposed for the tool; the team can change any of them.</p>
+<table>
+<thead>
+<tr>
+<th>Parameter</th>
+<th>Default</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>TCP ports</td>
+<td>1-65535</td>
+</tr>
+<tr>
+<td>UDP ports</td>
+<td>Top 100</td>
+</tr>
+<tr>
+<td>Timing</td>
+<td>Nmap <code>-T3</code> (<code>-T4</code> for the full TCP scan)</td>
+</tr>
+<tr>
+<td>NSE categories</td>
+<td><code>default</code>, <code>safe</code>, <code>discovery</code>, <code>version</code>, and <code>vulners</code> for CVE lookup</td>
+</tr>
+<tr>
+<td>Python banner timeout</td>
+<td>3 seconds</td>
+</tr>
+<tr>
+<td>Python threads</td>
+<td>50</td>
+</tr>
+</tbody>
+</table>
+<h2>2.4 Rules of Engagement</h2>
+<ol>
+<li>Scans run only from Kali.</li>
+<li>The scope file <code>config/scope.yaml</code> is the single source of truth; the tool refuses any target outside it.</li>
+<li>Date, time, commands and tool versions are logged for every run.</li>
+<li>Raw output and screenshots are kept unmodified in <code>evidence/</code>.</li>
+<li>Authorization statement for the testing: to be provided by the team/instructor.</li>
+</ol>
+<h2>2.5 Scope File Format (used by the tool)</h2>
+<pre><code class="language-yaml">authorized_networks:
+  - 192.168.223.0/24
+authorized_targets:
+  - name: metasploitable
+    address: 192.168.223.132        # IP, CIDR or hostname
+    mac: &quot;00:0c:29:fa:dd:2a&quot;        # optional; follows DHCP changes
+excluded:
+  - 192.168.223.1     # Windows host
+  - 192.168.223.2     # VMware NAT gateway / DNS
+  - 192.168.223.254   # VMware DHCP server
+engagement:
+  name: &quot;Penetration Testing course - Project 1&quot;
+</code></pre>
+<p>The tool is generic: <code>python recon.py init</code> detects the network of whoever runs it and writes this file, so other team members use their own addresses.</p>
+<hr />
+<h1>3. Scanning Strategy and Selected Tools</h1>
+<h2>3.1 Approach</h2>
+<p>Scanning moves from <strong>light to deep</strong>. Each stage uses the results of the previous one so that only needed traffic is generated.</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Goal</th>
+<th>Tool</th>
+<th>Output</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Host discovery</td>
+<td>Find live hosts</td>
+<td>Nmap (<code>-sn</code>), arp-scan</td>
+<td>Live host list</td>
+</tr>
+<tr>
+<td>2. TCP port scan</td>
+<td>Find all open TCP ports</td>
+<td>Nmap (<code>-sS -p-</code>)</td>
+<td>Open TCP ports</td>
+</tr>
+<tr>
+<td>3. UDP port scan</td>
+<td>Find key open UDP ports</td>
+<td>Nmap (<code>-sU</code>)</td>
+<td>Open UDP ports</td>
+</tr>
+<tr>
+<td>4. Service and version detection</td>
+<td>Identify service, product, version, OS</td>
+<td>Nmap (<code>-sV -sC -O</code>)</td>
+<td>Service table</td>
+</tr>
+<tr>
+<td>5. Banner grabbing</td>
+<td>Confirm versions from the service itself</td>
+<td>Netcat, Python sockets</td>
+<td>Raw banners</td>
+</tr>
+<tr>
+<td>6. DNS and network info</td>
+<td>Collect name and network information</td>
+<td>dig, nslookup, host</td>
+<td>DNS records</td>
+</tr>
+<tr>
+<td>7. CVE matching and consolidation</td>
+<td>Match CVEs (online and offline), rate with CVSS, build reports</td>
+<td>Nmap vulners, Python (ReconKit)</td>
+<td>JSON, CSV, XLSX, HTML, PDF, MD</td>
+</tr>
+</tbody>
+</table>
+<h2>3.2 Command Reference</h2>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Command (run from Kali)</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>nmap -sn 192.168.223.0/24 --exclude 192.168.223.1,192.168.223.2,192.168.223.254 -oA evidence/01_discovery</code></td>
+<td>ARP ping on the local segment</td>
+</tr>
+<tr>
+<td>1</td>
+<td><code>sudo arp-scan --interface=eth0 192.168.223.0/24</code></td>
+<td>Cross-check</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>sudo nmap -sS -p- -T4 192.168.223.132 -oA evidence/02_tcp_full</code></td>
+<td>All 65535 TCP ports</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>sudo nmap -sU --top-ports 100 -T4 192.168.223.132 -oA evidence/03_udp</code></td>
+<td>UDP is slow, limited to top ports</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>sudo nmap -sV -sC -O -p &lt;open ports&gt; 192.168.223.132 -oA evidence/04_services</code></td>
+<td>Ports taken from stage 2</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>sudo nmap -sV --script vulners -p &lt;open ports&gt; 192.168.223.132 -oA evidence/04b_vulners</code></td>
+<td>CVE lookup (needs internet)</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>nc -nv 192.168.223.132 21</code></td>
+<td>Manual banner check</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>echo "" \| nc -nv -w 3 192.168.223.132 25</code></td>
+<td>Banner of SMTP</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>dig @192.168.223.132 version.bind chaos txt</code></td>
+<td>BIND version query</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>dig @192.168.223.132 -x 192.168.223.132</code></td>
+<td>Reverse lookup</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>nslookup 192.168.223.132 192.168.223.132</code></td>
+<td>Name lookup</td>
+</tr>
+</tbody>
+</table>
+<p>All Nmap runs use <code>-oA</code> so XML, normal and grepable output are saved; the Python tool reads the XML.</p>
+<h2>3.3 Tool Selection</h2>
+<table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Why it is used</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Nmap</strong></td>
+<td>Industry standard: discovery, port scan, version detection, OS fingerprinting, scripting engine</td>
+</tr>
+<tr>
+<td><strong>Netcat (nc)</strong></td>
+<td>Simple manual banner grabbing and port testing, shows what a raw TCP client sees</td>
+</tr>
+<tr>
+<td><strong>Nmap <code>vulners</code> script</strong></td>
+<td>Maps detected versions to CVEs and CVSS scores</td>
+</tr>
+<tr>
+<td><strong>Python <code>socket</code></strong></td>
+<td>Custom automated banner collection, full control over timeouts and output</td>
+</tr>
+<tr>
+<td><strong>arp-scan / netdiscover</strong></td>
+<td>Layer 2 discovery to verify Nmap results</td>
+</tr>
+<tr>
+<td><strong>dig / nslookup</strong></td>
+<td>DNS information gathering</td>
+</tr>
+<tr>
+<td><strong>Wireshark</strong> (optional)</td>
+<td>Evidence of what the scans send on the wire</td>
+</tr>
+</tbody>
+</table>
+<h2>3.4 Scan Timing and Safety Settings (proposed defaults, adjustable by the team)</h2>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Value</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Timing template</td>
+<td><code>-T3</code> default, <code>-T4</code> for the full port scan</td>
+<td>Metasploitable 2 is old and weak, avoid <code>-T5</code></td>
+</tr>
+<tr>
+<td>Retries</td>
+<td><code>--max-retries 2</code></td>
+<td>Avoid long scans</td>
+</tr>
+<tr>
+<td>Host timeout</td>
+<td><code>--host-timeout 30m</code></td>
+<td>Stops hanging scans</td>
+</tr>
+<tr>
+<td>NSE categories</td>
+<td><code>default</code>, <code>safe</code>, <code>discovery</code>, <code>version</code>, <code>vulners</code></td>
+<td>No <code>intrusive</code>, <code>exploit</code>, <code>dos</code>, <code>brute</code></td>
+</tr>
+<tr>
+<td>Python socket timeout</td>
+<td>3 seconds</td>
+<td>Avoid stuck connections</td>
+</tr>
+<tr>
+<td>Python threads</td>
+<td>50 maximum</td>
+<td>Avoid overloading the target</td>
+</tr>
+</tbody>
+</table>
+<h2>3.5 Attack Surface Prioritization Model (CVSS v3.1)</h2>
+<p>Risk is rated with <strong>CVSS v3.1</strong>, the industry standard also used by the NVD (National Vulnerability Database).</p>
+<p><strong>Method</strong>
+1. For every service, the product and version found by Nmap are matched to known CVEs.
+2. The <strong>highest CVSS v3.1 base score</strong> among the matched CVEs is the service's score.
+3. The score is converted to the standard NVD severity rating.
+4. Services with no matched CVE get severity <strong>None</strong>, but may still carry an <strong>exposure flag</strong> (see below).</p>
+<table>
+<thead>
+<tr>
+<th>Severity</th>
+<th>CVSS v3.1 base score</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Critical</td>
+<td>9.0 - 10.0</td>
+</tr>
+<tr>
+<td>High</td>
+<td>7.0 - 8.9</td>
+</tr>
+<tr>
+<td>Medium</td>
+<td>4.0 - 6.9</td>
+</tr>
+<tr>
+<td>Low</td>
+<td>0.1 - 3.9</td>
+</tr>
+<tr>
+<td>None</td>
+<td>0.0</td>
+</tr>
+</tbody>
+</table>
+<p><strong>CVE data sources</strong></p>
+<table>
+<thead>
+<tr>
+<th>Mode (<code>--cve-mode</code>)</th>
+<th>Source</th>
+<th>When</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>auto</code> (default)</td>
+<td>Local cache first, then the NVD API for anything missing</td>
+<td>Normal use</td>
+</tr>
+<tr>
+<td><code>online</code></td>
+<td>NVD REST API, refreshes the cache</td>
+<td>Fresh data wanted</td>
+</tr>
+<tr>
+<td><code>offline</code></td>
+<td>Cache shipped with the tool (common lab software)</td>
+<td>No internet</td>
+</tr>
+</tbody>
+</table>
+<p>The optional Nmap <code>vulners</code> script (profile <code>full</code> or <code>--vulners</code>) adds CVE IDs and exploit references; when both sources know a CVE the NVD score is used. Where NVD has no CVSS v3 score (common for old CVEs) the CVSS v2 score is used and labelled, with the NVD v2 ranges (no Critical level). A match for a service whose exact version is unknown is marked <em>possible</em>. CVE IDs and scores are always listed so every rating can be verified.</p>
+<p><strong>Exposure flags</strong> (reported next to the CVSS rating, not mixed into it)</p>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cleartext protocol</td>
+<td>Credentials or data sent unencrypted (Telnet, FTP, r-services)</td>
+</tr>
+<tr>
+<td>Legacy/trust-based service</td>
+<td>Relies on host trust or has no authentication (rsh, rlogin, bindshell)</td>
+</tr>
+<tr>
+<td>Unnecessary exposure</td>
+<td>Service that normally should not be reachable on a network</td>
+</tr>
+<tr>
+<td>End-of-life software</td>
+<td>Product version no longer supported</td>
+</tr>
+</tbody>
+</table>
+<p>Ordering in the report: CVSS score first, then exposure flags.</p>
+<h2>3.6 Expected Baseline for Metasploitable 2</h2>
+<p>Used only to <em>compare</em> with real results. Real findings always come from the scan.</p>
+<table>
+<thead>
+<tr>
+<th>Port</th>
+<th>Service</th>
+<th>Expected product</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>21</td>
+<td>FTP</td>
+<td>vsftpd 2.3.4</td>
+</tr>
+<tr>
+<td>22</td>
+<td>SSH</td>
+<td>OpenSSH 4.7p1</td>
+</tr>
+<tr>
+<td>23</td>
+<td>Telnet</td>
+<td>Linux telnetd</td>
+</tr>
+<tr>
+<td>25</td>
+<td>SMTP</td>
+<td>Postfix</td>
+</tr>
+<tr>
+<td>53</td>
+<td>DNS</td>
+<td>ISC BIND 9.4.2</td>
+</tr>
+<tr>
+<td>80</td>
+<td>HTTP</td>
+<td>Apache 2.2.8 (PHP 5.2.4)</td>
+</tr>
+<tr>
+<td>111</td>
+<td>RPC</td>
+<td>rpcbind</td>
+</tr>
+<tr>
+<td>139/445</td>
+<td>SMB</td>
+<td>Samba 3.0.20</td>
+</tr>
+<tr>
+<td>512/513/514</td>
+<td>r-services</td>
+<td>rexecd, rlogin, rsh</td>
+</tr>
+<tr>
+<td>1099</td>
+<td>Java RMI</td>
+<td>GNU Classpath rmiregistry</td>
+</tr>
+<tr>
+<td>1524</td>
+<td>Bind shell</td>
+<td>ingreslock</td>
+</tr>
+<tr>
+<td>2049</td>
+<td>NFS</td>
+<td>NFS v2-4</td>
+</tr>
+<tr>
+<td>2121</td>
+<td>FTP</td>
+<td>ProFTPD 1.3.1</td>
+</tr>
+<tr>
+<td>3306</td>
+<td>MySQL</td>
+<td>MySQL 5.0.51a</td>
+</tr>
+<tr>
+<td>3632</td>
+<td>distcc</td>
+<td>distccd</td>
+</tr>
+<tr>
+<td>5432</td>
+<td>PostgreSQL</td>
+<td>PostgreSQL 8.3</td>
+</tr>
+<tr>
+<td>5900</td>
+<td>VNC</td>
+<td>VNC protocol 3.3</td>
+</tr>
+<tr>
+<td>6000</td>
+<td>X11</td>
+<td>X11</td>
+</tr>
+<tr>
+<td>6667</td>
+<td>IRC</td>
+<td>UnrealIRCd</td>
+</tr>
+<tr>
+<td>8009</td>
+<td>AJP</td>
+<td>Apache Jserv</td>
+</tr>
+<tr>
+<td>8180</td>
+<td>HTTP</td>
+<td>Apache Tomcat 5.5</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h1>4. Format for Documenting Discovered Services</h1>
+<h2>4.1 Principle</h2>
+<p>Every discovered service is recorded in the <strong>same structure</strong>, so results can be compared, filtered, exported to any format, and prioritized.</p>
+<h2>4.2 Service Record Fields</h2>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>finding_id</code></td>
+<td>Unique ID, format <code>SVC-NNN</code></td>
+<td>SVC-004</td>
+</tr>
+<tr>
+<td><code>host</code></td>
+<td>IP address</td>
+<td>192.168.223.132</td>
+</tr>
+<tr>
+<td><code>hostname</code></td>
+<td>Name if resolved</td>
+<td>metasploitable</td>
+</tr>
+<tr>
+<td><code>port</code></td>
+<td>Port number</td>
+<td>21</td>
+</tr>
+<tr>
+<td><code>protocol</code></td>
+<td>tcp or udp</td>
+<td>tcp</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td>open, closed, filtered, open|filtered</td>
+<td>open</td>
+</tr>
+<tr>
+<td><code>service</code></td>
+<td>Service name from Nmap</td>
+<td>ftp</td>
+</tr>
+<tr>
+<td><code>product</code></td>
+<td>Product name</td>
+<td>vsftpd</td>
+</tr>
+<tr>
+<td><code>version</code></td>
+<td>Version string</td>
+<td>2.3.4</td>
+</tr>
+<tr>
+<td><code>banner</code></td>
+<td>Raw banner (truncated to 200 characters)</td>
+<td>220 (vsFTPd 2.3.4)</td>
+</tr>
+<tr>
+<td><code>banner_source</code></td>
+<td>nmap, netcat, python-socket</td>
+<td>python-socket</td>
+</tr>
+<tr>
+<td><code>os_guess</code></td>
+<td>OS detected for the host</td>
+<td>Linux 2.6.X</td>
+</tr>
+<tr>
+<td><code>cvss_score</code></td>
+<td>Highest CVSS v3.1 base score of matched CVEs (empty if none)</td>
+<td>9.8</td>
+</tr>
+<tr>
+<td><code>cve_ids</code></td>
+<td>Matched CVE identifiers</td>
+<td>CVE-2011-2523</td>
+</tr>
+<tr>
+<td><code>cve_source</code></td>
+<td>online, offline or both</td>
+<td>both</td>
+</tr>
+<tr>
+<td><code>risk</code></td>
+<td>CVSS v3.1 severity: Critical, High, Medium, Low, None</td>
+<td>Critical</td>
+</tr>
+<tr>
+<td><code>exposure_flags</code></td>
+<td>Cleartext protocol, legacy/trust-based, unnecessary exposure, end-of-life</td>
+<td>Cleartext protocol</td>
+</tr>
+<tr>
+<td><code>risk_reason</code></td>
+<td>Why this rating was given</td>
+<td>CVE-2011-2523 (backdoor in this release)</td>
+</tr>
+<tr>
+<td><code>recommendation</code></td>
+<td>Suggested action</td>
+<td>Disable or upgrade the service</td>
+</tr>
+<tr>
+<td><code>evidence</code></td>
+<td>File proving the finding</td>
+<td>evidence/04_services.xml</td>
+</tr>
+<tr>
+<td><code>scan_time</code></td>
+<td>UTC timestamp</td>
+<td>2026-11-23T10:15:00Z</td>
+</tr>
+</tbody>
+</table>
+<h2>4.3 Host Record Fields</h2>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>host</code></td>
+<td>IP address</td>
+</tr>
+<tr>
+<td><code>mac</code></td>
+<td>MAC address and vendor</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td>up / down</td>
+</tr>
+<tr>
+<td><code>os_guess</code></td>
+<td>OS fingerprint and accuracy</td>
+</tr>
+<tr>
+<td><code>open_tcp</code></td>
+<td>Count of open TCP ports</td>
+</tr>
+<tr>
+<td><code>open_udp</code></td>
+<td>Count of open UDP ports</td>
+</tr>
+<tr>
+<td><code>highest_risk</code></td>
+<td>Highest severity among its services</td>
+</tr>
+</tbody>
+</table>
+<h2>4.4 Report Table (human readable)</h2>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Host</th>
+<th>Port/Proto</th>
+<th>Service</th>
+<th>Product and Version</th>
+<th>CVSS</th>
+<th>Severity</th>
+<th>CVEs</th>
+<th>Exposure flags</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SVC-001</td>
+<td>192.168.223.132</td>
+<td>21/tcp</td>
+<td>ftp</td>
+<td>vsftpd 2.3.4</td>
+<td>9.8</td>
+<td>Critical</td>
+<td>CVE-2011-2523</td>
+<td>Cleartext protocol</td>
+</tr>
+<tr>
+<td>SVC-002</td>
+<td>192.168.223.132</td>
+<td>23/tcp</td>
+<td>telnet</td>
+<td>Linux telnetd</td>
+<td>n/a</td>
+<td>None</td>
+<td>none matched</td>
+<td>Cleartext protocol</td>
+</tr>
+</tbody>
+</table>
+<h2>4.5 Machine-readable format (JSON)</h2>
+<pre><code class="language-json">{
+  &quot;finding_id&quot;: &quot;SVC-001&quot;,
+  &quot;host&quot;: &quot;192.168.223.132&quot;,
+  &quot;port&quot;: 21,
+  &quot;protocol&quot;: &quot;tcp&quot;,
+  &quot;state&quot;: &quot;open&quot;,
+  &quot;service&quot;: &quot;ftp&quot;,
+  &quot;product&quot;: &quot;vsftpd&quot;,
+  &quot;version&quot;: &quot;2.3.4&quot;,
+  &quot;banner&quot;: &quot;220 (vsFTPd 2.3.4)&quot;,
+  &quot;banner_source&quot;: &quot;python-socket&quot;,
+  &quot;cvss_score&quot;: 9.8,
+  &quot;cve_ids&quot;: [&quot;CVE-2011-2523&quot;],
+  &quot;cve_source&quot;: &quot;both&quot;,
+  &quot;risk&quot;: &quot;Critical&quot;,
+  &quot;exposure_flags&quot;: [&quot;Cleartext protocol&quot;],
+  &quot;risk_reason&quot;: &quot;CVE-2011-2523, backdoor in this release&quot;,
+  &quot;recommendation&quot;: &quot;Remove or upgrade; block port 21 if not needed&quot;,
+  &quot;evidence&quot;: &quot;evidence/04_services.xml&quot;,
+  &quot;scan_time&quot;: &quot;2026-11-23T10:15:00Z&quot;
+}
+</code></pre>
+<h2>4.6 Output Formats Supported by the Tool</h2>
+<table>
+<thead>
+<tr>
+<th>Format</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JSON</td>
+<td>Raw structured data, input to other tools</td>
+</tr>
+<tr>
+<td>CSV</td>
+<td>Quick filtering and import</td>
+</tr>
+<tr>
+<td>XLSX</td>
+<td>Sheets: Summary, Hosts, Services, Risks, Recommendations</td>
+</tr>
+<tr>
+<td>HTML</td>
+<td>Styled, self-contained report for the browser</td>
+</tr>
+<tr>
+<td>PDF</td>
+<td>Final printable report</td>
+</tr>
+<tr>
+<td>Markdown</td>
+<td>Version control and documentation</td>
+</tr>
+</tbody>
+</table>
+<p>The user picks one or several formats per run (for example <code>--format html,pdf,xlsx</code> or <code>--format all</code>).</p>
+<h2>4.7 Evidence Naming Convention</h2>
+<p><code>evidence/&lt;NN&gt;_&lt;stage&gt;.&lt;ext&gt;</code>, for example <code>evidence/02_tcp_full.xml</code>, and screenshots as <code>evidence/screenshots/&lt;NN&gt;_&lt;description&gt;.png</code>.</p>
+<hr />
+<h1>5. Security Considerations Associated with Scanning</h1>
+<h2>5.1 Legal and Ethical</h2>
+<table>
+<thead>
+<tr>
+<th>Consideration</th>
+<th>Control</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Unauthorized scanning is illegal in most jurisdictions</td>
+<td>Scan only the authorized lab range written in the scope file</td>
+</tr>
+<tr>
+<td>Accidental scanning of real systems</td>
+<td>The tool rejects any target outside <code>config/scope.yaml</code></td>
+</tr>
+<tr>
+<td>Written permission</td>
+<td>Authorization statement for the testing: to be provided by the team/instructor</td>
+</tr>
+<tr>
+<td>Confidentiality of results</td>
+<td>Reports and evidence stay inside the team and course</td>
+</tr>
+</tbody>
+</table>
+<h2>5.2 Risks of Scanning and Mitigations</h2>
+<table>
+<thead>
+<tr>
+<th>Risk</th>
+<th>Description</th>
+<th>Mitigation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Service disruption</td>
+<td>Old services (Metasploitable 2) may crash from aggressive scans</td>
+<td>Use <code>-T3/-T4</code> (never <code>-T5</code>), limit threads, take VM snapshots</td>
+</tr>
+<tr>
+<td>Network noise</td>
+<td>Full scans generate many packets</td>
+<td>The lab is a private virtual network; scan windows are agreed by the team</td>
+</tr>
+<tr>
+<td>Detection by IDS/firewall</td>
+<td>Scans are visible in logs</td>
+<td>Expected and documented; in real engagements the SOC is informed</td>
+</tr>
+<tr>
+<td>False positives/negatives</td>
+<td>Filtered ports, rate limits, fingerprint errors</td>
+<td>Cross-check with Netcat and Python banner grabbing</td>
+</tr>
+<tr>
+<td>Incomplete UDP results</td>
+<td>UDP gives <code>open\|filtered</code></td>
+<td>Limit to top ports, retry, confirm with service-specific probes</td>
+</tr>
+<tr>
+<td>Scanner exposure</td>
+<td>Kali holds sensitive results</td>
+<td>Disk encryption, no sharing outside the team</td>
+</tr>
+</tbody>
+</table>
+<h2>5.3 Isolation and Network Exposure</h2>
+<p>The lab uses VMware <strong>NAT (VMnet8)</strong>, which was chosen by the team. Consequences:</p>
+<table>
+<thead>
+<tr>
+<th>Point</th>
+<th>Effect</th>
+<th>Control</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Hosts are not reachable from the internet</td>
+<td>NAT hides the VMs from outside</td>
+<td>Default NAT behaviour</td>
+</tr>
+<tr>
+<td>VMs can reach the internet</td>
+<td>Metasploitable 2 (intentionally vulnerable) has an outbound route</td>
+<td><strong>Accepted risk</strong> by the team; no sensitive data is stored on it</td>
+</tr>
+<tr>
+<td>Kali needs internet</td>
+<td>Required for the <code>vulners</code> CVE lookup and updates</td>
+<td>Kept enabled</td>
+</tr>
+<tr>
+<td>The Windows host shares VMnet8 (192.168.223.1)</td>
+<td>Host is on the same subnet</td>
+<td>Host is excluded from every scan</td>
+</tr>
+<tr>
+<td>Other VMware networks (for example VMnet1, 192.168.21.0/24)</td>
+<td>Not part of the project</td>
+<td>Out of scope; the tool only accepts 192.168.223.0/24</td>
+</tr>
+</tbody>
+</table>
+<p>Recommendation (not enforced): switch Metasploitable 2 to Host-only if it is left running for long periods, and disable VMware shared folders and clipboard sharing on it.</p>
+<h2>5.4 Safe Scanning Practices</h2>
+<ul>
+<li>Start with discovery, then target only live hosts.</li>
+<li>Save all raw output with <code>-oA</code>.</li>
+<li>Never run <code>exploit</code>, <code>brute</code>, <code>dos</code> or <code>intrusive</code> NSE scripts.</li>
+<li>Record date, time, tool versions and exact commands used.</li>
+<li>Stop immediately if the target becomes unresponsive and restore the snapshot (if one was taken).</li>
+</ul>
+<h2>5.5 Data Handling</h2>
+<table>
+<thead>
+<tr>
+<th>Data</th>
+<th>Sensitivity</th>
+<th>Handling</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Raw scan output</td>
+<td>Medium</td>
+<td>Stored in <code>evidence/</code>, not edited</td>
+</tr>
+<tr>
+<td>Service banners</td>
+<td>Medium</td>
+<td>May contain version and host information</td>
+</tr>
+<tr>
+<td>Reports</td>
+<td>Medium</td>
+<td>Shared only with the team and instructor</td>
+</tr>
+<tr>
+<td>Default credentials of the lab</td>
+<td>Low (lab only)</td>
+<td>Not written in the report body</td>
+</tr>
+</tbody>
+</table>
+<h2>5.6 Assumptions and Limitations</h2>
+<ul>
+<li>The lab is not a real production environment, so real-world IDS/IPS and firewalls are absent.</li>
+<li>Results describe the state at the scan time only.</li>
+<li>Metasploitable 2 is intentionally vulnerable; findings do not represent a normal organization, but the method does.</li>
+<li>The project covers reconnaissance only; exploitation is out of scope.</li>
+</ul>
+<hr />
+<h1>6. ReconKit - Tool Design and Implementation</h1>
+<h2>6.1 Goal</h2>
+<p>A general-purpose command-line tool that automates the reconnaissance workflow on <strong>any</strong> authorized network, not only this laboratory. The lab addresses in the other documents are an example configuration; the tool detects the local network, and the team's scope file decides what may be scanned. Reports are produced in the format the user chooses.</p>
+<h2>6.2 Modules (package <code>reconkit/</code>)</h2>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>scope.py</code></td>
+<td>Loads the scope file, resolves targets (IP, CIDR, hostname, MAC), enforces the scope guard</td>
+</tr>
+<tr>
+<td><code>netinfo.py</code></td>
+<td>Detects interface, IP, network, gateway, DHCP server, ARP table of the local machine</td>
+</tr>
+<tr>
+<td><code>discover.py</code></td>
+<td>Host discovery (Nmap <code>-sn</code> or Python ping sweep), role classification</td>
+</tr>
+<tr>
+<td><code>portscan.py</code></td>
+<td>Nmap orchestration for TCP, UDP and service/OS detection; Python engine; banner stage</td>
+</tr>
+<tr>
+<td><code>pyscan.py</code></td>
+<td>Pure-Python TCP connect scanner and ping sweep (no Nmap needed)</td>
+</tr>
+<tr>
+<td><code>nmapxml.py</code></td>
+<td>Parses Nmap XML into host and service records</td>
+</tr>
+<tr>
+<td><code>banner.py</code></td>
+<td>Banner grabbing with Python sockets (TLS aware), optional Netcat cross-check</td>
+</tr>
+<tr>
+<td><code>fingerprint.py</code></td>
+<td>Product/version recognition from banners</td>
+</tr>
+<tr>
+<td><code>dnsinfo.py</code></td>
+<td>Reverse lookups and CHAOS <code>version.bind</code> queries over raw UDP</td>
+</tr>
+<tr>
+<td><code>nvd.py</code></td>
+<td>CVE lookup from the NVD API with a local cache (offline capable)</td>
+</tr>
+<tr>
+<td><code>risk.py</code></td>
+<td>CVSS severity, exposure flags, recommendations, priority score</td>
+</tr>
+<tr>
+<td><code>analysis.py</code></td>
+<td>Combines banners, versions, CVEs and flags into rated findings</td>
+</tr>
+<tr>
+<td><code>session.py</code></td>
+<td>One run = one folder with <code>session.json</code>, evidence and screenshots</td>
+</tr>
+<tr>
+<td><code>reportdata.py</code>, <code>reports.py</code></td>
+<td>Report model and writers: HTML, PDF, XLSX, Markdown, JSON, CSV</td>
+</tr>
+<tr>
+<td><code>runner.py</code></td>
+<td>Safe subprocess runner (no shell), command log, dry-run</td>
+</tr>
+<tr>
+<td><code>cli.py</code></td>
+<td>Command-line interface</td>
+</tr>
+</tbody>
+</table>
+<h2>6.3 Commands</h2>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>python recon.py</code> (or <code>auto</code>)</td>
+<td>Detects the network, lists hosts, user picks and confirms, then scans and reports</td>
+</tr>
+<tr>
+<td><code>python recon.py init</code></td>
+<td>Optional: detects the network and writes a scope file</td>
+</tr>
+<tr>
+<td><code>python recon.py doctor</code></td>
+<td>Checks tools, modules, privileges, network and scope</td>
+</tr>
+<tr>
+<td><code>python recon.py discover</code></td>
+<td>Finds live hosts in the authorized range</td>
+</tr>
+<tr>
+<td><code>python recon.py scan [--target X]</code></td>
+<td>TCP/UDP scan, service detection, banners, CVE rating</td>
+</tr>
+<tr>
+<td><code>python recon.py banners</code></td>
+<td>Banner grabbing only</td>
+</tr>
+<tr>
+<td><code>python recon.py dns</code></td>
+<td>DNS information gathering</td>
+</tr>
+<tr>
+<td><code>python recon.py analyze</code></td>
+<td>Re-run CVE matching and rating</td>
+</tr>
+<tr>
+<td><code>python recon.py import file.xml</code></td>
+<td>Import existing Nmap XML</td>
+</tr>
+<tr>
+<td><code>python recon.py report --format html,pdf,xlsx</code></td>
+<td>Build reports in the chosen formats</td>
+</tr>
+<tr>
+<td><code>python recon.py full</code></td>
+<td>Whole workflow</td>
+</tr>
+</tbody>
+</table>
+<p>Common options: <code>--dry-run</code>, <code>--profile quick|standard|full</code>, <code>--engine auto|nmap|python</code>, <code>--cve-mode auto|online|offline|none</code>, <code>--ports</code>, <code>--udp</code>, <code>--no-os</code>, <code>--netcat</code>, <code>-y</code>, <code>-v</code>.</p>
+<h2>6.4 Data Flow</h2>
+<pre><code>scope file --&gt; scope guard --&gt; discover --&gt; scan (Nmap or Python) --&gt; banners --&gt; DNS
+                                                                         |
+   NVD cache / NVD API --&gt; CVE match --&gt; CVSS severity + exposure flags --&gt; priority
+                                                                         |
+                                                  session.json --&gt; report (chosen formats)
+</code></pre>
+<h2>6.5 Built-in Safety Features</h2>
+<ol>
+<li><strong>Scope guard:</strong> every address is checked against the scope file (authorized networks and targets, exclusions, scanner's own address, multicast/broadcast) before any packet is sent; a second check runs right before scanning.</li>
+<li><strong>Authorization prompt:</strong> the tool lists what it is about to probe and asks for confirmation (<code>-y</code> skips it).</li>
+<li><strong>Reconnaissance-only scripts:</strong> Nmap script categories <code>intrusive</code>, <code>exploit</code>, <code>dos</code>, <code>brute</code>, <code>vuln</code>, <code>fuzzer</code> and similar are refused.</li>
+<li><strong>Safe defaults:</strong> moderate timing, retry and host timeouts, limited threads, banner timeouts.</li>
+<li><strong>Dry run:</strong> shows exactly what would be executed.</li>
+<li><strong>Run log:</strong> every command, time and duration is stored in the session and in the report.</li>
+<li><strong>No shell execution:</strong> commands are run as argument lists.</li>
+</ol>
+<h2>6.6 Data Sources and Rating</h2>
+<ul>
+<li>Services come from Nmap XML (or the Python engine), banners from Python sockets and Netcat.</li>
+<li>CVEs and CVSS scores come from the NVD. A cache of common lab software ships with the tool, so offline mode works; online mode refreshes from the NVD API.</li>
+<li>Where NVD has no CVSS v3 score (common for old CVEs) the CVSS v2 score is used and labelled as such.</li>
+<li>Matches for services whose exact version is unknown are labelled <em>possible</em>.</li>
+</ul>
+<h2>6.7 Testing Plan for the Team</h2>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Expected result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>doctor</code></td>
+<td>All checks OK, or WARN with an explanation</td>
+</tr>
+<tr>
+<td><code>init</code></td>
+<td>Correct network detected, scope file written</td>
+</tr>
+<tr>
+<td><code>discover</code></td>
+<td>Live hosts found; excluded addresses and the scanner not probed</td>
+</tr>
+<tr>
+<td>Scan of an out-of-scope IP (for example 8.8.8.8)</td>
+<td>Tool refuses and exits</td>
+</tr>
+<tr>
+<td><code>scan</code> on the lab target</td>
+<td>Open ports match the expected baseline; versions, CVEs and severities shown</td>
+</tr>
+<tr>
+<td>Banner grabbing on FTP</td>
+<td><code>vsFTPd 2.3.4</code> captured (lab target)</td>
+</tr>
+<tr>
+<td>Report in each format</td>
+<td>File opens correctly, same findings in all formats</td>
+</tr>
+<tr>
+<td><code>--dry-run</code></td>
+<td>Commands printed, nothing sent</td>
+</tr>
+<tr>
+<td>DHCP address change (target identified by MAC)</td>
+<td>Tool finds the new IP and scans it</td>
+</tr>
+<tr>
+<td><code>--cve-mode offline</code> with no internet</td>
+<td>CVEs still returned from the cache</td>
+</tr>
+<tr>
+<td><code>python -m unittest discover -s tests</code></td>
+<td>All tests pass</td>
+</tr>
+</tbody>
+</table>
+<h2>6.8 Implementation Status</h2>
+<table>
+<thead>
+<tr>
+<th>Phase</th>
+<th>Work</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>Scope guard, discovery, Nmap wrappers, XML parser</td>
+<td>Implemented</td>
+</tr>
+<tr>
+<td>B</td>
+<td>Python banner grabber, DNS queries, Python engine</td>
+<td>Implemented</td>
+</tr>
+<tr>
+<td>C</td>
+<td>CVE matching (NVD), CVSS rating, report exporters</td>
+<td>Implemented</td>
+</tr>
+<tr>
+<td>D</td>
+<td>Run on the real lab (Kali + Metasploitable 2), screenshots, final report</td>
+<td><strong>To do (needs the lab)</strong></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h1>7. Recommendations for Reducing Unnecessary Service Exposure</h1>
+<p>General hardening guidance for the kinds of services this assessment looks for. The <strong>findings-specific</strong> recommendations, with the affected host and port, are generated by ReconKit in every report. This document does not report scan results.</p>
+<h2>7.1 Principles</h2>
+<ol>
+<li><strong>Disable what is not needed.</strong> A service that is not running cannot be attacked.</li>
+<li><strong>Restrict what is needed.</strong> Allow access only from the hosts and networks that require it.</li>
+<li><strong>Replace insecure protocols</strong> with encrypted and authenticated alternatives.</li>
+<li><strong>Patch or retire</strong> end-of-life software.</li>
+<li><strong>Verify</strong> by re-scanning after every change.</li>
+</ol>
+<h2>7.2 By Service Type</h2>
+<table>
+<thead>
+<tr>
+<th>Service (ports)</th>
+<th>Main concern</th>
+<th>Recommended action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Telnet (23)</td>
+<td>Credentials in cleartext</td>
+<td>Disable; use SSH</td>
+</tr>
+<tr>
+<td>FTP (21, 2121)</td>
+<td>Cleartext, old daemons</td>
+<td>Use SFTP/FTPS, upgrade or remove</td>
+</tr>
+<tr>
+<td>r-services (512-514)</td>
+<td>Host-based trust, cleartext</td>
+<td>Disable completely</td>
+</tr>
+<tr>
+<td>Unauthenticated shell (for example 1524)</td>
+<td>Full access without login</td>
+<td>Treat the host as compromised; remove and rebuild</td>
+</tr>
+<tr>
+<td>SSH (22)</td>
+<td>Old versions, password guessing</td>
+<td>Update, key authentication, no root login, restrict sources</td>
+</tr>
+<tr>
+<td>SMTP (25)</td>
+<td>Version disclosure, relaying</td>
+<td>Restrict relaying, hide banners, update</td>
+</tr>
+<tr>
+<td>DNS (53)</td>
+<td>Recursion, zone transfer, version disclosure</td>
+<td>Restrict recursion and transfers, hide version, update</td>
+</tr>
+<tr>
+<td>HTTP/HTTPS (80, 8180, 443)</td>
+<td>Outdated server and applications</td>
+<td>Patch, remove default pages and consoles, use HTTPS</td>
+</tr>
+<tr>
+<td>RPC and NFS (111, 2049)</td>
+<td>Exposed file shares</td>
+<td>Limit exports to named hosts, block from untrusted networks</td>
+</tr>
+<tr>
+<td>SMB (139, 445)</td>
+<td>File sharing and known CVEs</td>
+<td>Block from untrusted networks, update, disable guest access and SMBv1</td>
+</tr>
+<tr>
+<td>Databases (3306, 5432)</td>
+<td>Direct data access</td>
+<td>Bind to localhost or a management network, strong accounts</td>
+</tr>
+<tr>
+<td>VNC and X11 (5900, 6000)</td>
+<td>Weak or no encryption</td>
+<td>Block directly; tunnel through SSH or VPN</td>
+</tr>
+<tr>
+<td>Java RMI, distcc, AJP (1099, 3632, 8009)</td>
+<td>Remote execution risk</td>
+<td>Remove if unused; otherwise bind to trusted hosts only</td>
+</tr>
+<tr>
+<td>IRC (6667)</td>
+<td>Unnecessary service</td>
+<td>Remove</td>
+</tr>
+</tbody>
+</table>
+<h2>7.3 Network-level Controls</h2>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Host firewall with default deny for inbound traffic</td>
+<td>Only intended ports are reachable</td>
+</tr>
+<tr>
+<td>Network segmentation</td>
+<td>Separate management, server and user networks</td>
+</tr>
+<tr>
+<td>VPN or jump host for administration</td>
+<td>Administrative ports are not exposed broadly</td>
+</tr>
+<tr>
+<td>Logging and alerting on port scans</td>
+<td>Detect reconnaissance</td>
+</tr>
+<tr>
+<td>Periodic re-assessment</td>
+<td>Find newly exposed services</td>
+</tr>
+</tbody>
+</table>
+<h2>7.4 Suggested Order of Work</h2>
+<table>
+<thead>
+<tr>
+<th>Order</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Findings with priority <strong>P1</strong> (backdoors, critical CVEs)</td>
+</tr>
+<tr>
+<td>2</td>
+<td><strong>P2</strong>: cleartext and trust-based remote administration, high severity CVEs</td>
+</tr>
+<tr>
+<td>3</td>
+<td><strong>P3</strong>: unnecessary exposure and end-of-life software</td>
+</tr>
+<tr>
+<td>4</td>
+<td><strong>P4</strong>: confirm need, document, monitor</td>
+</tr>
+</tbody>
+</table>
+<h2>7.5 Verification</h2>
+<p>After remediation run the tool again and compare the two sessions: the closed ports should be absent and the number of P1/P2 findings should drop.</p></body></html>
